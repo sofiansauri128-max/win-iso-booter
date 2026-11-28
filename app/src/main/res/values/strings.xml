@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WinIsoBooter</string>
+    <string name="pick_iso">Pilih File ISO Windows</string>
+    <string name="no_iso_selected">Belum ada file ISO dipilih</string>
+    <string name="ram_hint">RAM (MB), misal 2048</string>
+    <string name="cpu_hint">CPU Cores, misal 2</string>
+    <string name="prepare_boot">Siapkan Perintah Boot</string>
+    <string name="log_title">Log &amp; Argumen VM</string>
+</resources>
