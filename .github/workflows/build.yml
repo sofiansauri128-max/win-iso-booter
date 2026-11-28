@@ -1,9 +1,17 @@
-name: Build Debug APK
+name: Build win boot APK
 
 on:
-  workflow_dispatch:
   push:
     branches: [ "main" ]
+  workflow_dispatch:
+
+concurrency:
+  group: nxgn-apk-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: write
 
 jobs:
   build:
@@ -11,29 +19,282 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
+          distribution: temurin
           java-version: "17"
-          distribution: "temurin"
 
-      - name: Set up Android SDK & NDK
-        uses: android-actions/setup-android@v3
-        with:
-          ndk-version: "27.1.12297006"
-          build-tools: "34.0.0"
-          packages: "platforms;android-34 build-tools;34.0.0"
+      - name: Check Android SDK and NDK paths
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+          ls -la "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/ndk" || true
+          ls -la "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/cmake" || true
+
+      - name: Verify important assets before build
+        run: |
+          echo "=== Memeriksa aset penting proyek ==="
+          find app/src/main/assets -maxdepth 4 -type f 2>/dev/null | sort || true
+          for asset in \
+            "app/src/main/assets/ps5_intro_chime.wav" \
+            "app/src/main/assets/drivers/turnip/libvulkan_freedreno.so"
+          do
+            if [ -f "$asset" ]; then
+              ls -lh "$asset"
+            else
+              echo "Peringatan: aset $asset belum ditemukan di jalur tersebut."
+            fi
+          done
 
       - name: Setup Gradle
-        uses: gradle/gradle-build-action@v3
+        uses: gradle/actions/setup-gradle@v5
 
-      - name: Assemble Debug APK
-        run: gradle assembleDebug
+      - name: Grant execute permission for gradlew
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+          fi
+
+      - name: Resolve app name for artifact
+        run: |
+          APP_NAME=""
+
+          if [ -f "settings.gradle.kts" ]; then
+            APP_NAME=$(sed -n 's/.*rootProject\.name\s*=\s*"\([^"]*\)".*/\1/p' settings.gradle.kts | head -n 1)
+          elif [ -f "settings.gradle" ]; then
+            APP_NAME=$(sed -n "s/.*rootProject\.name\s*=\s*['\"]\([^'\"]*\)['\"].*/\1/p" settings.gradle | head -n 1)
+          fi
+
+          if [ -z "$APP_NAME" ]; then
+            for gradle_file in "app/build.gradle.kts" "app/build.gradle"; do
+              if [ -f "$gradle_file" ]; then
+                APP_NAME=$(sed -n 's/.*\(namespace\|applicationId\)\s*=\?\s*["'\'']\([^"'\'']*\)["'\''].*/\2/p' "$gradle_file" | head -n 1)
+                [ -n "$APP_NAME" ] && break
+              fi
+            done
+          fi
+
+          # Fallback jika tidak ditemukan
+          APP_NAME="${APP_NAME:-NXGN-Emulator}"
+
+          # Bersihkan karakter agar valid untuk nama artifact GitHub
+          SAFE_NAME=$(printf '%s' "$APP_NAME" | tr -c 'A-Za-z0-9._-' '-' | sed 's/-\{2,\}/-/g; s/^-//; s/-$//')
+          SAFE_NAME="${SAFE_NAME:-NXGN-Emulator}"
+          ARTIFACT_NAME="${SAFE_NAME}-debug-apk"
+
+          echo "Nama aplikasi terdeteksi: $APP_NAME"
+          echo "Nama artifact: $ARTIFACT_NAME"
+          echo "ARTIFACT_NAME=$ARTIFACT_NAME" >> "$GITHUB_ENV"
+
+      - name: Run quick lint check
+        run: |
+          set -o pipefail
+          mkdir -p build-logs
+          if [ -f "./gradlew" ]; then
+            ./gradlew :app:lintDebug --stacktrace 2>&1 | tee build-logs/lint-debug.log || true
+          else
+            gradle :app:lintDebug --stacktrace 2>&1 | tee build-logs/lint-debug.log || true
+          fi
+
+      - name: Build Debug APK
+        run: |
+          set -o pipefail
+          mkdir -p build-logs
+          if [ -f "./gradlew" ]; then
+            ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee build-logs/build-debug.log
+          else
+            gradle :app:assembleDebug --stacktrace 2>&1 | tee build-logs/build-debug.log
+          fi
+
+      - name: Extract error logs to TXT
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p error-report
+          python3 - <<'EOF'
+          import os
+          import re
+          from collections import OrderedDict
+          from datetime import datetime, timezone
+
+          build_log_path = "build-logs/build-debug.log"
+          lint_log_path = "build-logs/lint-debug.log"
+          out_path = "error-report/error-logs.txt"
+
+          ts_re = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\s*")
+          ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+
+          def read_clean_lines(path):
+              if not os.path.exists(path):
+                  return []
+              with open(path, "r", encoding="utf-8", errors="replace") as f:
+                  return [ansi_re.sub("", ts_re.sub("", line.rstrip("\r\n"))) for line in f]
+
+          clean_lines = read_clean_lines(build_log_path)
+          lint_lines = read_clean_lines(lint_log_path)
+
+          workspace = os.environ.get("GITHUB_WORKSPACE", "").rstrip("/")
+          fallback_prefixes = [
+              workspace + "/" if workspace else "",
+              "/home/runner/work/PROYEK-TEST/PROYEK-TEST/",
+          ]
+
+          def normalize_path(raw_path):
+              p = raw_path.strip()
+              if p.startswith("file://"):
+                  p = p[7:]
+              for pref in fallback_prefixes:
+                  if pref and p.startswith(pref):
+                      p = p[len(pref):]
+                      break
+              return p.lstrip("./")
+
+          # Pola error compiler/build/XML/NDK dengan path file:baris(:kolom)
+          file_err_re = re.compile(
+              r"^(?:e:\s+|error:\s+)?(?:file://)?(.+?\.(?:kt|kts|java|xml|gradle|h|hpp|c|cpp|cc|mk|cmake|json|pro)):(\d+)(?::(\d+))?\s+(.*)$"
+          )
+
+          # Baris kandidat overload/tipe yang menyela pada error delegate/inferensi Kotlin
+          overload_re = re.compile(r"^(?:fun |suspend fun |operator fun |ERROR CLASS:)")
+
+          grouped_errors = OrderedDict()
+          failed_tasks = []
+          other_errors = []
+
+          for idx, s in enumerate(clean_lines):
+              stripped = s.strip()
+              m = file_err_re.match(stripped)
+              if m:
+                  rel_file = normalize_path(m.group(1))
+                  line_no = m.group(2)
+                  col_no = m.group(3) or "-"
+                  detail = m.group(4).strip()
+
+                  folder = os.path.dirname(rel_file) or "(root)"
+                  filename = os.path.basename(rel_file)
+
+                  extra_details = []
+                  look = idx + 1
+                  while look < len(clean_lines):
+                      nxt = clean_lines[look].strip()
+                      if not nxt or nxt.startswith("> Task ") or file_err_re.match(nxt):
+                          break
+                      if overload_re.match(nxt):
+                          look += 1
+                          continue
+                      if nxt.startswith("None of the following functions is applicable:"):
+                          extra_details.append(nxt)
+                          break
+                      break
+
+                  full_detail = detail if not extra_details else f"{detail} | {' ; '.join(extra_details)}"
+
+                  key = (folder, filename, rel_file, line_no, col_no)
+                  if key not in grouped_errors:
+                      grouped_errors[key] = []
+                  if full_detail not in grouped_errors[key]:
+                      grouped_errors[key].append(full_detail)
+
+              elif stripped.startswith("> Task ") and " FAILED" in stripped:
+                  failed_tasks.append(stripped)
+
+              elif re.search(r"(FAILURE:|Execution failed for task|Caused by:|##\[error\])", stripped):
+                  other_errors.append(stripped)
+
+          with open(out_path, "w", encoding="utf-8") as out:
+              out.write("=" * 70 + "\n")
+              out.write("LAPORAN DETAIL ERROR BUILD APK - NXGN EMULATOR\n")
+              out.write("=" * 70 + "\n")
+              out.write(f"Repository : {os.environ.get('GITHUB_REPOSITORY', '-')}\n")
+              out.write(f"Workflow   : {os.environ.get('GITHUB_WORKFLOW', '-')} (#{os.environ.get('GITHUB_RUN_NUMBER', '-')})\n")
+              out.write(f"Branch/Ref : {os.environ.get('GITHUB_REF_NAME', '-')}\n")
+              out.write(f"Commit     : {os.environ.get('GITHUB_SHA', '-')}\n")
+              out.write(f"Waktu (UTC): {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}\n\n")
+
+              out.write("=" * 70 + "\n")
+              out.write("1. TASK GRADLE YANG GAGAL\n")
+              out.write("=" * 70 + "\n")
+              if failed_tasks:
+                  for t in failed_tasks:
+                      out.write(f"- {t}\n")
+              else:
+                  out.write("- Tidak tercatat task FAILED eksplisit.\n")
+              out.write("\n")
+
+              out.write("=" * 70 + "\n")
+              out.write("2. DETAIL ERROR PER FILE, FOLDER & LOKASI BARIS\n")
+              out.write("=" * 70 + "\n")
+              if grouped_errors:
+                  for num, ((folder, filename, rel_file, line_no, col_no), details) in enumerate(grouped_errors.items(), 1):
+                      out.write(f"[{num}] Nama File   : {filename}\n")
+                      out.write(f"    Folder      : {folder}\n")
+                      out.write(f"    Path Relatif: {rel_file}\n")
+                      out.write(f"    Lokasi      : Baris {line_no}, Kolom {col_no}\n")
+                      out.write(f"    Detail Error:\n")
+                      for d in details:
+                          out.write(f"      * {d}\n")
+                      out.write("\n")
+              else:
+                  out.write("Tidak ada error berformat file:baris yang terdeteksi.\n\n")
+
+              out.write("=" * 70 + "\n")
+              out.write("3. RINGKASAN FAILURE & EXCEPTION\n")
+              out.write("=" * 70 + "\n")
+              if other_errors:
+                  for e in other_errors[:80]:
+                      out.write(f"- {e}\n")
+              else:
+                  out.write("- Tidak ada ringkasan exception tambahan.\n")
+              out.write("\n")
+
+              out.write("=" * 70 + "\n")
+              out.write("4. 100 BARIS TERAKHIR LOG BUILD\n")
+              out.write("=" * 70 + "\n")
+              for tail_line in clean_lines[-100:]:
+                  out.write(tail_line + "\n")
+
+              lint_errors = [l for l in lint_lines if re.search(r"\bError\b|##\[error\]", l)]
+              if lint_errors:
+                  out.write("\n" + "=" * 70 + "\n")
+                  out.write("5. TEMUAN ERROR DARI LINT DEBUG\n")
+                  out.write("=" * 70 + "\n")
+                  for le in lint_errors[:80]:
+                      out.write(le + "\n")
+          EOF
+
+      - name: Upload Error Log TXT Artifact
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ env.ARTIFACT_NAME || 'NXGN-Emulator-debug-apk' }}-error-logs-${{ github.run_number }}
+          path: error-report/error-logs.txt
+          if-no-files-found: warn
 
       - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
-          name: win-iso-booter-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ env.ARTIFACT_NAME }}
+          path: app/build/outputs/apk/debug/*.apk
+
+      - name: Clean up old workflow runs (keep latest 1)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_FILE: ${{ github.workflow_ref }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          WORKFLOW_NAME=$(basename "${WORKFLOW_FILE%%@*}")
+          echo "Membersihkan run lama untuk workflow: $WORKFLOW_NAME (menyisakan run terbaru / ID: $CURRENT_RUN_ID)"
+
+          RUN_IDS=$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW_NAME/runs" \
+            --paginate \
+            -q ".workflow_runs | sort_by(.created_at) | reverse | .[1:] | .[] | select(.id != ($CURRENT_RUN_ID | tonumber)) | .id")
+
+          for id in $RUN_IDS; do
+            echo "Menghapus workflow run ID: $id"
+            gh api -X DELETE "repos/$REPO/actions/runs/$id" || true
+          done
