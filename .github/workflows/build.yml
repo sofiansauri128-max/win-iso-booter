@@ -14,6 +14,22 @@ permissions:
   actions: write
 
 jobs:
+  grab-uefi-fd:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install qemu-efi-aarch64 & copy QEMU_EFI.fd
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y qemu-efi-aarch64
+          cp /usr/share/qemu-efi-aarch64/QEMU_EFI.fd ./QEMU_EFI.fd
+          ls -lh ./QEMU_EFI.fd
+
+      - name: Upload QEMU_EFI.fd artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: uefi-arm64-firmware
+          path: QEMU_EFI.fd
+
   build:
     runs-on: ubuntu-latest
 
@@ -310,4 +326,3 @@ jobs:
             echo "Menghapus workflow run ID: $id"
             gh api -X DELETE "repos/$REPO/actions/runs/$id" || true
           done
-
