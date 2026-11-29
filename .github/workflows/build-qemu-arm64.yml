@@ -59,6 +59,9 @@ jobs:
       - name: Configure NDK toolchain environment
         run: |
           NDK_ROOT="${ANDROID_NDK_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/ndk/${NDK_VERSION}}"
+          if [ ! -d "${NDK_ROOT}" ]; then
+            NDK_ROOT="$(find "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          fi
           TOOLCHAIN_BIN="${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin"
           SYSROOT="${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
           CC="${TOOLCHAIN_BIN}/${TARGET_TRIPLE}${API_LEVEL}-clang"
@@ -66,6 +69,16 @@ jobs:
           AR="${TOOLCHAIN_BIN}/llvm-ar"
           RANLIB="${TOOLCHAIN_BIN}/llvm-ranlib"
           STRIP="${TOOLCHAIN_BIN}/llvm-strip"
+          ANDROID_PKGCONFIG_LIBDIR="${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/lib/aarch64-linux-android/pkgconfig"
+
+          PKGCFG_WRAPPER="${TOOLCHAIN_BIN}/${TARGET_TRIPLE}${API_LEVEL}-pkg-config"
+          cat > "${PKGCFG_WRAPPER}" <<EOF
+          #!/usr/bin/env bash
+          export PKG_CONFIG_LIBDIR="${ANDROID_PKGCONFIG_LIBDIR}"
+          export PKG_CONFIG_PATH="${ANDROID_PKGCONFIG_LIBDIR}"
+          exec /usr/bin/pkg-config "\$@"
+          EOF
+          chmod +x "${PKGCFG_WRAPPER}"
 
           echo "NDK_ROOT=${NDK_ROOT}" >> "$GITHUB_ENV"
           echo "TOOLCHAIN_BIN=${TOOLCHAIN_BIN}" >> "$GITHUB_ENV"
@@ -76,10 +89,11 @@ jobs:
           echo "RANLIB=${RANLIB}" >> "$GITHUB_ENV"
           echo "STRIP=${STRIP}" >> "$GITHUB_ENV"
           echo "PATH=${TOOLCHAIN_BIN}:${PREFIX_DIR}/bin:${PATH}" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_LIBDIR=${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/lib/aarch64-linux-android/pkgconfig" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/lib/aarch64-linux-android/pkgconfig" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_LIBDIR=${ANDROID_PKGCONFIG_LIBDIR}" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=${ANDROID_PKGCONFIG_LIBDIR}" >> "$GITHUB_ENV"
 
           "$CC" --version
+          "${TARGET_TRIPLE}${API_LEVEL}-pkg-config" --version
 
       - name: Build zlib for Android arm64
         run: |
@@ -240,21 +254,6 @@ jobs:
           tar -xf qemu.tar.xz
           cd "qemu-${QEMU_VER}"
 
-          cat > meson-cross-android-arm64.txt <<EOF
-          [binaries]
-          c = '${CC}'
-          cpp = '${CXX}'
-          ar = '${AR}'
-          strip = '${STRIP}'
-          pkg-config = 'pkg-config'
-
-          [host_machine]
-          system = 'android'
-          cpu_family = 'aarch64'
-          cpu = 'armv8-a'
-          endian = 'little'
-          EOF
-
           ./configure \
             --cross-prefix="${TARGET_TRIPLE}${API_LEVEL}-" \
             --target-list=aarch64-softmmu \
@@ -293,3 +292,4 @@ jobs:
           name: qemu-system-aarch64-android-arm64
           path: out-jniLibs/arm64-v8a/*
           if-no-files-found: error
+
