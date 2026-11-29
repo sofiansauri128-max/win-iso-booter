@@ -151,7 +151,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SRC_DIR}"
-          curl -fsSL "https://www.cairographics.org/releases/pixman-0.43.4.tar.gz" -o pixman.tar.gz
+          curl -fsSL --retry 3 --retry-delay 2 "https://www.cairographics.org/releases/pixman-0.43.4.tar.gz" -o pixman.tar.gz
           rm -rf pixman-0.43.4
           tar -xf pixman.tar.gz
           cd pixman-0.43.4
@@ -233,7 +233,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SRC_DIR}"
-          curl -fsSL "https://download.gnome.org/sources/glib/2.80/glib-2.80.4.tar.xz" -o glib.tar.xz
+          curl -fsSL --retry 3 --retry-delay 2 "https://download.gnome.org/sources/glib/2.80/glib-2.80.4.tar.xz" -o glib.tar.xz
           rm -rf glib-2.80.4
           tar -xf glib.tar.xz
           cd glib-2.80.4
@@ -271,7 +271,7 @@ jobs:
           set -euo pipefail
           cd "${SRC_DIR}"
           QEMU_VER="${{ inputs.qemu_version }}"
-          curl -fsSL "https://download.qemu.org/qemu-${QEMU_VER}.tar.xz" -o qemu.tar.xz
+          curl -fsSL --retry 3 --retry-delay 2 "https://download.qemu.org/qemu-${QEMU_VER}.tar.xz" -o qemu.tar.xz
           rm -rf "qemu-${QEMU_VER}"
           tar -xf qemu.tar.xz
           cd "qemu-${QEMU_VER}"
@@ -281,6 +281,8 @@ jobs:
             --target-list=aarch64-softmmu \
             --extra-cflags="-I${PREFIX_DIR}/include" \
             --extra-ldflags="-L${PREFIX_DIR}/lib -L${PREFIX_DIR}/lib/aarch64-linux-android" \
+            --disable-vhost-user \
+            --disable-vhost-vdpa \
             --disable-tools \
             --disable-docs \
             --disable-guest-agent \
