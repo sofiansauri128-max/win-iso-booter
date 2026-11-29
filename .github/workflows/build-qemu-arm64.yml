@@ -27,7 +27,7 @@ jobs:
           BASE_TEMP="${RUNNER_TEMP:-/tmp}"
           PREFIX_DIR="${BASE_TEMP}/android-arm64-deps"
           SRC_DIR="${BASE_TEMP}/qemu-src"
-          mkdir -p "${PREFIX_DIR}" "${SRC_DIR}"
+          mkdir -p "${PREFIX_DIR}/bin" "${SRC_DIR}"
           echo "PREFIX_DIR=${PREFIX_DIR}" >> "$GITHUB_ENV"
           echo "SRC_DIR=${SRC_DIR}" >> "$GITHUB_ENV"
 
@@ -71,6 +71,7 @@ jobs:
           STRIP="${TOOLCHAIN_BIN}/llvm-strip"
           ANDROID_PKGCONFIG_LIBDIR="${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/lib/aarch64-linux-android/pkgconfig"
 
+          mkdir -p "${TOOLCHAIN_BIN}" "${PREFIX_DIR}/bin"
           PKGCFG_WRAPPER="${TOOLCHAIN_BIN}/${TARGET_TRIPLE}${API_LEVEL}-pkg-config"
           cat > "${PKGCFG_WRAPPER}" <<EOF
           #!/usr/bin/env bash
@@ -80,6 +81,8 @@ jobs:
           EOF
           chmod +x "${PKGCFG_WRAPPER}"
 
+          export PATH="${TOOLCHAIN_BIN}:${PREFIX_DIR}/bin:${PATH}"
+
           echo "NDK_ROOT=${NDK_ROOT}" >> "$GITHUB_ENV"
           echo "TOOLCHAIN_BIN=${TOOLCHAIN_BIN}" >> "$GITHUB_ENV"
           echo "SYSROOT=${SYSROOT}" >> "$GITHUB_ENV"
@@ -88,12 +91,12 @@ jobs:
           echo "AR=${AR}" >> "$GITHUB_ENV"
           echo "RANLIB=${RANLIB}" >> "$GITHUB_ENV"
           echo "STRIP=${STRIP}" >> "$GITHUB_ENV"
-          echo "PATH=${TOOLCHAIN_BIN}:${PREFIX_DIR}/bin:${PATH}" >> "$GITHUB_ENV"
+          echo "PATH=${PATH}" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_LIBDIR=${ANDROID_PKGCONFIG_LIBDIR}" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=${ANDROID_PKGCONFIG_LIBDIR}" >> "$GITHUB_ENV"
 
           "$CC" --version
-          "${TARGET_TRIPLE}${API_LEVEL}-pkg-config" --version
+          "${PKGCFG_WRAPPER}" --version
 
       - name: Build zlib for Android arm64
         run: |
