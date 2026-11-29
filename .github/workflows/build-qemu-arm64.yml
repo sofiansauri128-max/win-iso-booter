@@ -20,19 +20,22 @@ jobs:
       NDK_VERSION: "27.1.12297006"
       API_LEVEL: "26"
       TARGET_TRIPLE: "aarch64-linux-android"
+      LOG_DIR: "${{ github.workspace }}/build-logs"
 
     steps:
-      - name: Initialize workspace directories
+      - name: Initialize workspace directories & logging
         run: |
+          set -euo pipefail
           BASE_TEMP="${RUNNER_TEMP:-/tmp}"
           PREFIX_DIR="${BASE_TEMP}/android-arm64-deps"
           SRC_DIR="${BASE_TEMP}/qemu-src"
-          mkdir -p "${PREFIX_DIR}/bin" "${SRC_DIR}"
+          mkdir -p "${PREFIX_DIR}/bin" "${SRC_DIR}" "${LOG_DIR}"
           echo "PREFIX_DIR=${PREFIX_DIR}" >> "$GITHUB_ENV"
           echo "SRC_DIR=${SRC_DIR}" >> "$GITHUB_ENV"
 
       - name: Install host build tools & dependencies
         run: |
+          set -euo pipefail
           sudo apt-get update -y
           sudo apt-get install -y \
             build-essential \
@@ -58,6 +61,7 @@ jobs:
 
       - name: Configure NDK toolchain environment
         run: |
+          set -euo pipefail
           NDK_ROOT="${ANDROID_NDK_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/ndk/${NDK_VERSION}}"
           if [ ! -d "${NDK_ROOT}" ]; then
             NDK_ROOT="$(find "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
@@ -111,51 +115,74 @@ jobs:
           echo "PKG_CONFIG_LIBDIR=${ANDROID_PKGCONFIG_LIBDIR}" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=${ANDROID_PKGCONFIG_LIBDIR}" >> "$GITHUB_ENV"
 
-          "$CC" --version
-          "$NM" --version
-          "${PKGCFG_WRAPPER}" --version
+          {
+            echo "=== INFORMASI SISTEM & TOOLCHAIN ==="
+            echo "Waktu UTC       : $(date -u)"
+            echo "QEMU Version    : ${{ inputs.qemu_version }}"
+            echo "Target Triple   : ${TARGET_TRIPLE} (API ${API_LEVEL})"
+            echo "NDK_ROOT        : ${NDK_ROOT}"
+            echo "SYSROOT         : ${SYSROOT}"
+            echo "PREFIX_DIR      : ${PREFIX_DIR}"
+            echo "SRC_DIR         : ${SRC_DIR}"
+            echo "Workspace       : ${{ github.workspace }}"
+            echo ""
+            uname -a
+            echo ""
+            "$CC" --version || true
+            "$NM" --version || true
+            "${PKGCFG_WRAPPER}" --version || true
+            meson --version || true
+            ninja --version || true
+          } > "${LOG_DIR}/system-info.log"
+
+          cat "${LOG_DIR}/system-info.log"
 
       - name: Build zlib for Android arm64
         run: |
           set -euo pipefail
-          cd "${SRC_DIR}"
-          ZLIB_URLS=(
-            "https://zlib.net/zlib-1.3.1.tar.xz"
-            "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.xz"
-            "https://zlib.net/fossils/zlib-1.3.1.tar.gz"
-          )
-          DOWNLOADED=0
-          for url in "${ZLIB_URLS[@]}"; do
-            rm -f zlib.archive
-            if curl -fsSL --retry 3 --retry-delay 2 "$url" -o zlib.archive; then
-              if file -b zlib.archive | grep -qiE 'XZ compressed data|gzip compressed data'; then
-                DOWNLOADED=1
-                break
+          STEP_LOG="${LOG_DIR}/01-zlib.log"
+          {
+            cd "${SRC_DIR}"
+            ZLIB_URLS=(
+              "https://zlib.net/zlib-1.3.1.tar.xz"
+              "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.xz"
+              "https://zlib.net/fossils/zlib-1.3.1.tar.gz"
+            )
+            DOWNLOADED=0
+            for url in "${ZLIB_URLS[@]}"; do
+              rm -f zlib.archive
+              if curl -fsSL --retry 3 --retry-delay 2 "$url" -o zlib.archive; then
+                if file -b zlib.archive | grep -qiE 'XZ compressed data|gzip compressed data'; then
+                  DOWNLOADED=1
+                  break
+                fi
               fi
+            done
+            if [ "$DOWNLOADED" -ne 1 ]; then
+              echo "ERROR: Gagal mengunduh arsip zlib-1.3.1 yang valid."
+              file zlib.archive || true
+              head -c 200 zlib.archive || true
+              exit 1
             fi
-          done
-          if [ "$DOWNLOADED" -ne 1 ]; then
-            echo "Gagal mengunduh arsip zlib-1.3.1 yang valid."
-            file zlib.archive || true
-            head -c 200 zlib.archive || true
-            exit 1
-          fi
-          rm -rf zlib-1.3.1
-          tar -xf zlib.archive
-          cd zlib-1.3.1
-          CC="${CC}" CFLAGS="-fPIC ${CFLAGS:-}" CHOST="${TARGET_TRIPLE}" ./configure --prefix="${PREFIX_DIR}" --static
-          make -j"$(nproc)"
-          make install
+            rm -rf zlib-1.3.1
+            tar -xf zlib.archive
+            cd zlib-1.3.1
+            CC="${CC}" CFLAGS="-fPIC ${CFLAGS:-}" CHOST="${TARGET_TRIPLE}" ./configure --prefix="${PREFIX_DIR}" --static
+            make -j"$(nproc)"
+            make install
+          } 2>&1 | tee "${STEP_LOG}"
 
       - name: Build pixman for Android arm64
         run: |
           set -euo pipefail
-          cd "${SRC_DIR}"
-          curl -fsSL --retry 3 --retry-delay 2 "https://www.cairographics.org/releases/pixman-0.43.4.tar.gz" -o pixman.tar.gz
-          rm -rf pixman-0.43.4
-          tar -xf pixman.tar.gz
-          cd pixman-0.43.4
-          cat > cross-android-arm64.txt <<EOF
+          STEP_LOG="${LOG_DIR}/02-pixman.log"
+          {
+            cd "${SRC_DIR}"
+            curl -fsSL --retry 3 --retry-delay 2 "https://www.cairographics.org/releases/pixman-0.43.4.tar.gz" -o pixman.tar.gz
+            rm -rf pixman-0.43.4
+            tar -xf pixman.tar.gz
+            cd pixman-0.43.4
+            cat > cross-android-arm64.txt <<EOF
           [binaries]
           c = '${CC}'
           cpp = '${CXX}'
@@ -170,74 +197,83 @@ jobs:
           cpu = 'armv8-a'
           endian = 'little'
           EOF
-          meson setup build-android \
-            --cross-file cross-android-arm64.txt \
-            --prefix="${PREFIX_DIR}" \
-            --default-library=both \
-            -Dtests=disabled \
-            -Ddemos=disabled
-          ninja -C build-android
-          ninja -C build-android install
+            meson setup build-android \
+              --cross-file cross-android-arm64.txt \
+              --prefix="${PREFIX_DIR}" \
+              --default-library=both \
+              -Dtests=disabled \
+              -Ddemos=disabled
+            ninja -C build-android
+            ninja -C build-android install
+          } 2>&1 | tee "${STEP_LOG}"
 
       - name: Build libiconv for Android arm64
         run: |
           set -euo pipefail
-          cd "${SRC_DIR}"
-          curl -fsSL --retry 3 --retry-delay 2 "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.17.tar.gz" -o libiconv.tar.gz
-          rm -rf libiconv-1.17
-          tar -xf libiconv.tar.gz
-          cd libiconv-1.17
-          ./configure \
-            --host="${TARGET_TRIPLE}" \
-            --prefix="${PREFIX_DIR}" \
-            --enable-shared \
-            --enable-static \
-            CC="${CC}" \
-            CXX="${CXX}" \
-            CFLAGS="-fPIC ${CFLAGS:-}" \
-            AR="${AR}" \
-            RANLIB="${RANLIB}" \
-            STRIP="${STRIP}"
-          make -j"$(nproc)"
-          make install
-          ls -la "${PREFIX_DIR}/include/iconv.h" "${PREFIX_DIR}/lib/"*iconv*
+          STEP_LOG="${LOG_DIR}/03-libiconv.log"
+          {
+            cd "${SRC_DIR}"
+            curl -fsSL --retry 3 --retry-delay 2 "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.17.tar.gz" -o libiconv.tar.gz
+            rm -rf libiconv-1.17
+            tar -xf libiconv.tar.gz
+            cd libiconv-1.17
+            ./configure \
+              --host="${TARGET_TRIPLE}" \
+              --prefix="${PREFIX_DIR}" \
+              --enable-shared \
+              --enable-static \
+              CC="${CC}" \
+              CXX="${CXX}" \
+              CFLAGS="-fPIC ${CFLAGS:-}" \
+              AR="${AR}" \
+              RANLIB="${RANLIB}" \
+              STRIP="${STRIP}"
+            make -j"$(nproc)"
+            make install
+            ls -la "${PREFIX_DIR}/include/iconv.h" "${PREFIX_DIR}/lib/"*iconv*
+          } 2>&1 | tee "${STEP_LOG}"
 
       - name: Build pcre2 for Android arm64
         run: |
           set -euo pipefail
-          cd "${SRC_DIR}"
-          curl -fsSL --retry 3 --retry-delay 2 \
-            "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.46/pcre2-10.46.tar.bz2" \
-            -o pcre2.tar.bz2
-          rm -rf pcre2-10.46
-          tar -xf pcre2.tar.bz2
-          cd pcre2-10.46
-          ./configure \
-            --host="${TARGET_TRIPLE}" \
-            --prefix="${PREFIX_DIR}" \
-            --enable-shared \
-            --enable-static \
-            --disable-pcre2grep-jit \
-            --disable-jit \
-            CC="${CC}" \
-            CXX="${CXX}" \
-            CFLAGS="-fPIC ${CFLAGS:-}" \
-            AR="${AR}" \
-            RANLIB="${RANLIB}" \
-            STRIP="${STRIP}"
-          make -j"$(nproc)"
-          make install
-          ls -la "${PREFIX_DIR}/include/pcre2.h" "${PREFIX_DIR}/lib/"*pcre2*
+          STEP_LOG="${LOG_DIR}/04-pcre2.log"
+          {
+            cd "${SRC_DIR}"
+            curl -fsSL --retry 3 --retry-delay 2 \
+              "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.46/pcre2-10.46.tar.bz2" \
+              -o pcre2.tar.bz2
+            rm -rf pcre2-10.46
+            tar -xf pcre2.tar.bz2
+            cd pcre2-10.46
+            ./configure \
+              --host="${TARGET_TRIPLE}" \
+              --prefix="${PREFIX_DIR}" \
+              --enable-shared \
+              --enable-static \
+              --disable-pcre2grep-jit \
+              --disable-jit \
+              CC="${CC}" \
+              CXX="${CXX}" \
+              CFLAGS="-fPIC ${CFLAGS:-}" \
+              AR="${AR}" \
+              RANLIB="${RANLIB}" \
+              STRIP="${STRIP}"
+            make -j"$(nproc)"
+            make install
+            ls -la "${PREFIX_DIR}/include/pcre2.h" "${PREFIX_DIR}/lib/"*pcre2*
+          } 2>&1 | tee "${STEP_LOG}"
 
       - name: Build glib for Android arm64
         run: |
           set -euo pipefail
-          cd "${SRC_DIR}"
-          curl -fsSL --retry 3 --retry-delay 2 "https://download.gnome.org/sources/glib/2.80/glib-2.80.4.tar.xz" -o glib.tar.xz
-          rm -rf glib-2.80.4
-          tar -xf glib.tar.xz
-          cd glib-2.80.4
-          cat > cross-android-arm64.txt <<EOF
+          STEP_LOG="${LOG_DIR}/05-glib.log"
+          {
+            cd "${SRC_DIR}"
+            curl -fsSL --retry 3 --retry-delay 2 "https://download.gnome.org/sources/glib/2.80/glib-2.80.4.tar.xz" -o glib.tar.xz
+            rm -rf glib-2.80.4
+            tar -xf glib.tar.xz
+            cd glib-2.80.4
+            cat > cross-android-arm64.txt <<EOF
           [binaries]
           c = '${CC}'
           cpp = '${CXX}'
@@ -252,32 +288,35 @@ jobs:
           cpu = 'armv8-a'
           endian = 'little'
           EOF
-          CPPFLAGS="-I${PREFIX_DIR}/include ${CPPFLAGS:-}" \
-          LDFLAGS="-L${PREFIX_DIR}/lib ${LDFLAGS:-}" \
-          meson setup build-android \
-            --cross-file cross-android-arm64.txt \
-            --prefix="${PREFIX_DIR}" \
-            --default-library=both \
-            -Dselinux=disabled \
-            -Dxattr=false \
-            -Dlibmount=disabled \
-            -Dtests=false \
-            -Dglib_debug=disabled
-          ninja -C build-android
-          ninja -C build-android install
+            CPPFLAGS="-I${PREFIX_DIR}/include ${CPPFLAGS:-}" \
+            LDFLAGS="-L${PREFIX_DIR}/lib ${LDFLAGS:-}" \
+            meson setup build-android \
+              --cross-file cross-android-arm64.txt \
+              --prefix="${PREFIX_DIR}" \
+              --default-library=both \
+              -Dselinux=disabled \
+              -Dxattr=false \
+              -Dlibmount=disabled \
+              -Dtests=false \
+              -Dglib_debug=disabled
+            ninja -C build-android
+            ninja -C build-android install
+          } 2>&1 | tee "${STEP_LOG}"
 
       - name: Download & cross-compile qemu-system-aarch64
         run: |
           set -euo pipefail
-          cd "${SRC_DIR}"
-          QEMU_VER="${{ inputs.qemu_version }}"
-          curl -fsSL --retry 3 --retry-delay 2 "https://download.qemu.org/qemu-${QEMU_VER}.tar.xz" -o qemu.tar.xz
-          rm -rf "qemu-${QEMU_VER}"
-          tar -xf qemu.tar.xz
-          cd "qemu-${QEMU_VER}"
+          STEP_LOG="${LOG_DIR}/06-qemu-build.log"
+          {
+            cd "${SRC_DIR}"
+            QEMU_VER="${{ inputs.qemu_version }}"
+            curl -fsSL --retry 3 --retry-delay 2 "https://download.qemu.org/qemu-${QEMU_VER}.tar.xz" -o qemu.tar.xz
+            rm -rf "qemu-${QEMU_VER}"
+            tar -xf qemu.tar.xz
+            cd "qemu-${QEMU_VER}"
 
-          # Fix konflik makro Bionic sys/stat.h (st_atime_nsec, st_mtime_nsec, st_ctime_nsec) pada struct di fsdev/9p-marshal.h
-          python3 - <<'PY'
+            # Fix konflik makro Bionic sys/stat.h (st_atime_nsec, st_mtime_nsec, st_ctime_nsec) pada struct di fsdev/9p-marshal.h
+            python3 - <<'PY'
           from pathlib import Path
 
           path = Path("fsdev/9p-marshal.h")
@@ -294,41 +333,165 @@ jobs:
               path.write_text(content, encoding="utf-8")
           PY
 
-          ./configure \
-            --cross-prefix="${TARGET_TRIPLE}-" \
-            --target-list=aarch64-softmmu \
-            --extra-cflags="-I${PREFIX_DIR}/include" \
-            --extra-ldflags="-L${PREFIX_DIR}/lib -L${PREFIX_DIR}/lib/aarch64-linux-android" \
-            --disable-vhost-user \
-            --disable-vhost-vdpa \
-            --disable-tools \
-            --disable-docs \
-            --disable-guest-agent \
-            --disable-sdl \
-            --disable-gtk \
-            --disable-vnc \
-            --disable-spice \
-            --disable-curl \
-            --disable-gnutls \
-            --disable-nettle \
-            --disable-gcrypt \
-            --disable-slirp
+            ./configure \
+              --cross-prefix="${TARGET_TRIPLE}-" \
+              --target-list=aarch64-softmmu \
+              --extra-cflags="-I${PREFIX_DIR}/include" \
+              --extra-ldflags="-L${PREFIX_DIR}/lib -L${PREFIX_DIR}/lib/aarch64-linux-android" \
+              --disable-vhost-user \
+              --disable-vhost-vdpa \
+              --disable-tools \
+              --disable-docs \
+              --disable-guest-agent \
+              --disable-sdl \
+              --disable-gtk \
+              --disable-vnc \
+              --disable-spice \
+              --disable-curl \
+              --disable-gnutls \
+              --disable-nettle \
+              --disable-gcrypt \
+              --disable-slirp
 
-          ninja -C build qemu-system-aarch64
-          file build/qemu-system-aarch64
+            ninja -C build qemu-system-aarch64
+            file build/qemu-system-aarch64
+          } 2>&1 | tee "${STEP_LOG}"
 
       - name: Package libqemu_system_aarch64.so & shared libs
         run: |
           set -euo pipefail
-          mkdir -p out-jniLibs/arm64-v8a
-          cp "${SRC_DIR}/qemu-${{ inputs.qemu_version }}/build/qemu-system-aarch64" \
-             out-jniLibs/arm64-v8a/libqemu_system_aarch64.so
-          "${STRIP}" --strip-unneeded out-jniLibs/arm64-v8a/libqemu_system_aarch64.so || true
+          STEP_LOG="${LOG_DIR}/07-package.log"
+          {
+            mkdir -p out-jniLibs/arm64-v8a
+            cp "${SRC_DIR}/qemu-${{ inputs.qemu_version }}/build/qemu-system-aarch64" \
+               out-jniLibs/arm64-v8a/libqemu_system_aarch64.so
+            "${STRIP}" --strip-unneeded out-jniLibs/arm64-v8a/libqemu_system_aarch64.so || true
 
-          find "${PREFIX_DIR}/lib" -name "lib*.so*" -exec cp -P {} out-jniLibs/arm64-v8a/ \; 2>/dev/null || true
-          ls -lh out-jniLibs/arm64-v8a/
+            find "${PREFIX_DIR}/lib" -name "lib*.so*" -exec cp -P {} out-jniLibs/arm64-v8a/ \; 2>/dev/null || true
+            ls -lh out-jniLibs/arm64-v8a/
+          } 2>&1 | tee "${STEP_LOG}"
+
+      - name: Analyze & display error details on failure
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "${LOG_DIR}"
+          SUMMARY_FILE="${LOG_DIR}/error-summary.txt"
+          QEMU_VER="${{ inputs.qemu_version }}"
+          QEMU_SRC_PATH="${SRC_DIR}/qemu-${QEMU_VER}"
+
+          {
+            echo "=================================================================="
+            echo "DIAGNOSIS RINGKASAN ERROR - COMPILE QEMU ARM64 ANDROID NDK"
+            echo "=================================================================="
+            echo "Waktu Gagal (UTC) : $(date -u)"
+            echo "QEMU Version      : ${QEMU_VER}"
+            echo "Target Triple     : ${TARGET_TRIPLE} (API ${API_LEVEL})"
+            echo "SRC_DIR           : ${SRC_DIR}"
+            echo "PREFIX_DIR        : ${PREFIX_DIR}"
+            echo ""
+
+            echo "--- 1. LOKASI FILE, FOLDER, BARIS & PENYEBAB ERROR ---"
+            # Mencari baris error compiler/clang/gcc/meson/ninja/ld/configure
+            grep -E -n -C 3 "(:[0-9]+:[0-9]+:[[:space:]]*(fatal )?error:|:[0-9]+:[[:space:]]*(fatal )?error:|undefined reference to|ld\.lld:[[:space:]]*error:|FAILED:[[:space:]]|ERROR:|meson\.build:[0-9]+:[0-9]+:[[:space:]]*ERROR:|configure:[[:space:]]*error:)" \
+              "${LOG_DIR}"/*.log 2>/dev/null || echo "Tidak ditemukan pola error spesifik pada log langkah."
+            echo ""
+
+            echo "--- 2. DAFTAR FILE & FOLDER YANG TERSANGKUT ERROR ---"
+            grep -Eo "([^[:space:]\"'()]+\.(c|cc|cpp|cxx|h|hpp|s|S|py|meson|build|mk|am|in)):[0-9]+(:[0-9]+)?" \
+              "${LOG_DIR}"/*.log 2>/dev/null | sort -u || echo "Tidak ada referensi path file:baris yang terdeteksi."
+            echo ""
+
+            echo "--- 3. POTONGAN KODE DI SEKITAR BARIS ERROR (JIKA FILE ADA DI SRC_DIR) ---"
+            grep -Eo "([^[:space:]\"'()]+\.(c|cc|cpp|cxx|h|hpp|s|S|py)):[0-9]+" \
+              "${LOG_DIR}"/*.log 2>/dev/null | sort -u | head -n 15 | while IFS=: read -r rel_file line_no; do
+              candidate=""
+              if [ -f "${rel_file}" ]; then
+                candidate="${rel_file}"
+              elif [ -f "${QEMU_SRC_PATH}/${rel_file}" ]; then
+                candidate="${QEMU_SRC_PATH}/${rel_file}"
+              elif [ -f "${SRC_DIR}/${rel_file}" ]; then
+                candidate="${SRC_DIR}/${rel_file}"
+              fi
+
+              if [ -n "${candidate}" ] && [ -f "${candidate}" ]; then
+                start_line=$((line_no > 5 ? line_no - 5 : 1))
+                end_line=$((line_no + 5))
+                echo ">> File: ${candidate} (Baris ${line_no})"
+                nl -ba "${candidate}" | sed -n "${start_line},${end_line}p"
+                echo ""
+              fi
+            done
+
+            echo "--- 4. LOG INTERNAL MESON / CONFIGURE TERAKHIR ---"
+            for internal_log in \
+              "${SRC_DIR}/qemu-${QEMU_VER}/build/meson-logs/meson-log.txt" \
+              "${SRC_DIR}/glib-2.80.4/build-android/meson-logs/meson-log.txt" \
+              "${SRC_DIR}/pixman-0.43.4/build-android/meson-logs/meson-log.txt" \
+              "${SRC_DIR}/libiconv-1.17/config.log" \
+              "${SRC_DIR}/pcre2-10.46/config.log" \
+              "${SRC_DIR}/zlib-1.3.1/configure.log"; do
+              if [ -f "${internal_log}" ]; then
+                echo ">> ${internal_log} (60 baris terakhir):"
+                tail -n 60 "${internal_log}"
+                echo ""
+              fi
+            done
+
+            echo "--- 5. 60 BARIS TERAKHIR DARI LOG LANGKAH TERBARU ---"
+            LATEST_LOG="$(ls -t "${LOG_DIR}"/*.log 2>/dev/null | grep -v 'system-info.log' | head -n 1)"
+            if [ -n "${LATEST_LOG}" ]; then
+              echo ">> File log: ${LATEST_LOG}"
+              tail -n 60 "${LATEST_LOG}"
+            fi
+          } > "${SUMMARY_FILE}"
+
+          cat "${SUMMARY_FILE}"
+
+          # Tulis juga ringkasan ke GitHub Step Summary agar mudah dibaca di halaman utama run
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "## Gagal Build QEMU ARM64 (\`${QEMU_VER}\`)"
+              echo "Unduh artifact **qemu-arm64-build-logs-${{ github.run_number }}** untuk melihat log lengkap."
+              echo ""
+              echo '```text'
+              head -n 120 "${SUMMARY_FILE}"
+              echo '```'
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Collect internal logs & upload downloadable log artifact
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "${LOG_DIR}/internal"
+          QEMU_VER="${{ inputs.qemu_version }}"
+
+          for f in \
+            "${SRC_DIR}/qemu-${QEMU_VER}/build/meson-logs/meson-log.txt" \
+            "${SRC_DIR}/qemu-${QEMU_VER}/config.log" \
+            "${SRC_DIR}/glib-2.80.4/build-android/meson-logs/meson-log.txt" \
+            "${SRC_DIR}/pixman-0.43.4/build-android/meson-logs/meson-log.txt" \
+            "${SRC_DIR}/libiconv-1.17/config.log" \
+            "${SRC_DIR}/pcre2-10.46/config.log"; do
+            if [ -f "$f" ]; then
+              cp "$f" "${LOG_DIR}/internal/" 2>/dev/null || true
+            fi
+          done
+
+      - name: Upload Build & Error Logs Artifact
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: qemu-arm64-build-logs-${{ github.run_number }}
+          path: ${{ env.LOG_DIR }}/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload QEMU ARM64 artifact
+        if: success()
         uses: actions/upload-artifact@v5
         with:
           name: qemu-system-aarch64-android-arm64
