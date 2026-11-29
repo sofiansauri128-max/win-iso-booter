@@ -74,7 +74,7 @@ jobs:
 
           mkdir -p "${TOOLCHAIN_BIN}" "${PREFIX_DIR}/bin"
 
-          # Symlink binary LLVM agar kompatibel jika script/tool mencari prefix target + API level
+          # Symlink binary LLVM agar kompatibel jika script/tool mencari prefix target maupun target + API level
           ln -sf "${TOOLCHAIN_BIN}/llvm-nm" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}${API_LEVEL}-nm"
           ln -sf "${TOOLCHAIN_BIN}/llvm-nm" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}-nm"
           ln -sf "${TOOLCHAIN_BIN}/llvm-ar" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}${API_LEVEL}-ar"
@@ -84,7 +84,7 @@ jobs:
           ln -sf "${TOOLCHAIN_BIN}/llvm-strip" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}${API_LEVEL}-strip"
           ln -sf "${TOOLCHAIN_BIN}/llvm-strip" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}-strip"
 
-          PKGCFG_WRAPPER="${TOOLCHAIN_BIN}/${TARGET_TRIPLE}${API_LEVEL}-pkg-config"
+          PKGCFG_WRAPPER="${PREFIX_DIR}/bin/${TARGET_TRIPLE}-pkg-config"
           cat > "${PKGCFG_WRAPPER}" <<EOF
           #!/usr/bin/env bash
           export PKG_CONFIG_LIBDIR="${ANDROID_PKGCONFIG_LIBDIR}"
@@ -92,6 +92,7 @@ jobs:
           exec /usr/bin/pkg-config "\$@"
           EOF
           chmod +x "${PKGCFG_WRAPPER}"
+          ln -sf "${PKGCFG_WRAPPER}" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}${API_LEVEL}-pkg-config"
 
           export PATH="${PREFIX_DIR}/bin:${TOOLCHAIN_BIN}:${PATH}"
 
@@ -105,6 +106,7 @@ jobs:
           echo "RANLIB=${RANLIB}" >> "$GITHUB_ENV"
           echo "STRIP=${STRIP}" >> "$GITHUB_ENV"
           echo "PKGCFG_WRAPPER=${PKGCFG_WRAPPER}" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG=${PKGCFG_WRAPPER}" >> "$GITHUB_ENV"
           echo "PATH=${PATH}" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_LIBDIR=${ANDROID_PKGCONFIG_LIBDIR}" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=${ANDROID_PKGCONFIG_LIBDIR}" >> "$GITHUB_ENV"
