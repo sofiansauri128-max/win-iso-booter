@@ -43,6 +43,7 @@ jobs:
             python3-pip \
             python3-venv \
             curl \
+            bzip2 \
             xz-utils \
             libglib2.0-dev \
             libpixman-1-dev \
@@ -75,6 +76,7 @@ jobs:
           echo "RANLIB=${RANLIB}" >> "$GITHUB_ENV"
           echo "STRIP=${STRIP}" >> "$GITHUB_ENV"
           echo "PATH=${TOOLCHAIN_BIN}:${PREFIX_DIR}/bin:${PATH}" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_LIBDIR=${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/lib/aarch64-linux-android/pkgconfig" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/lib/aarch64-linux-android/pkgconfig" >> "$GITHUB_ENV"
 
           "$CC" --version
@@ -158,6 +160,31 @@ jobs:
           make -j"$(nproc)"
           make install
           ls -la "${PREFIX_DIR}/include/iconv.h" "${PREFIX_DIR}/lib/"*iconv*
+
+      - name: Build pcre2 for Android arm64
+        run: |
+          set -euo pipefail
+          cd "${SRC_DIR}"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.46/pcre2-10.46.tar.bz2" \
+            -o pcre2.tar.bz2
+          tar -xf pcre2.tar.bz2
+          cd pcre2-10.46
+          ./configure \
+            --host="${TARGET_TRIPLE}" \
+            --prefix="${PREFIX_DIR}" \
+            --enable-shared \
+            --enable-static \
+            --disable-pcre2grep-jit \
+            --disable-jit \
+            CC="${CC}" \
+            CXX="${CXX}" \
+            AR="${AR}" \
+            RANLIB="${RANLIB}" \
+            STRIP="${STRIP}"
+          make -j"$(nproc)"
+          make install
+          ls -la "${PREFIX_DIR}/include/pcre2.h" "${PREFIX_DIR}/lib/"*pcre2*
 
       - name: Build glib for Android arm64
         run: |
