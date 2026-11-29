@@ -121,7 +121,7 @@ jobs:
           cpp = '${CXX}'
           ar = '${AR}'
           strip = '${STRIP}'
-          pkgconfig = 'pkg-config'
+          pkg-config = 'pkg-config'
 
           [host_machine]
           system = 'android'
@@ -138,8 +138,30 @@ jobs:
           ninja -C build-android
           ninja -C build-android install
 
+      - name: Build libiconv for Android arm64
+        run: |
+          set -euo pipefail
+          cd "${SRC_DIR}"
+          curl -fsSL --retry 3 --retry-delay 2 "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.17.tar.gz" -o libiconv.tar.gz
+          tar -xf libiconv.tar.gz
+          cd libiconv-1.17
+          ./configure \
+            --host="${TARGET_TRIPLE}" \
+            --prefix="${PREFIX_DIR}" \
+            --enable-shared \
+            --enable-static \
+            CC="${CC}" \
+            CXX="${CXX}" \
+            AR="${AR}" \
+            RANLIB="${RANLIB}" \
+            STRIP="${STRIP}"
+          make -j"$(nproc)"
+          make install
+          ls -la "${PREFIX_DIR}/include/iconv.h" "${PREFIX_DIR}/lib/"*iconv*
+
       - name: Build glib for Android arm64
         run: |
+          set -euo pipefail
           cd "${SRC_DIR}"
           curl -fsSL "https://download.gnome.org/sources/glib/2.80/glib-2.80.4.tar.xz" -o glib.tar.xz
           tar -xf glib.tar.xz
@@ -150,7 +172,7 @@ jobs:
           cpp = '${CXX}'
           ar = '${AR}'
           strip = '${STRIP}'
-          pkgconfig = 'pkg-config'
+          pkg-config = 'pkg-config'
 
           [host_machine]
           system = 'android'
@@ -158,6 +180,8 @@ jobs:
           cpu = 'armv8-a'
           endian = 'little'
           EOF
+          CPPFLAGS="-I${PREFIX_DIR}/include ${CPPFLAGS:-}" \
+          LDFLAGS="-L${PREFIX_DIR}/lib ${LDFLAGS:-}" \
           meson setup build-android \
             --cross-file cross-android-arm64.txt \
             --prefix="${PREFIX_DIR}" \
@@ -184,7 +208,7 @@ jobs:
           cpp = '${CXX}'
           ar = '${AR}'
           strip = '${STRIP}'
-          pkgconfig = 'pkg-config'
+          pkg-config = 'pkg-config'
 
           [host_machine]
           system = 'android'
