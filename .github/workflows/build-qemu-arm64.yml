@@ -333,6 +333,25 @@ jobs:
               path.write_text(content, encoding="utf-8")
           PY
 
+            # Fix shm_open / shm_unlink yang tidak tersedia di Android Bionic pada backends/hostmem-shm.c
+            python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("backends/hostmem-shm.c")
+          if path.exists():
+              content = path.read_text(encoding="utf-8")
+              stub_guard = "#if defined(__ANDROID__)\n#include <errno.h>\nstatic inline int shm_open(const char *name, int oflag, mode_t mode) { (void)name; (void)oflag; (void)mode; errno = ENOSYS; return -1; }\nstatic inline int shm_unlink(const char *name) { (void)name; errno = ENOSYS; return -1; }\n#endif\n"
+              if "shm_open(" not in content and "shm_unlink(" not in content:
+                  pass
+              if stub_guard not in content:
+                  marker = "#include \"qemu/osdep.h\""
+                  if marker in content:
+                      content = content.replace(marker, marker + "\n\n" + stub_guard, 1)
+                  else:
+                      content = stub_guard + "\n" + content
+                  path.write_text(content, encoding="utf-8")
+          PY
+
             ./configure \
               --cross-prefix="${TARGET_TRIPLE}-" \
               --target-list=aarch64-softmmu \
@@ -405,7 +424,7 @@ jobs:
 
             echo "--- 3. POTONGAN KODE DI SEKITAR BARIS ERROR (JIKA FILE ADA DI SRC_DIR) ---"
             grep -Eo "([^[:space:]\"'()]+\.(c|cc|cpp|cxx|h|hpp|s|S|py)):[0-9]+" \
-              "${LOG_DIR}"/*.log 2>/dev/null | sort -u | head -n 15 | while IFS=: read -r rel_file line_no; do
+              "${LOG_DIR}"/*.log 2>/dev/null | sed 's|^\.\./||' | sort -u | head -n 15 | while IFS=: read -r rel_file line_no; do
               candidate=""
               if [ -f "${rel_file}" ]; then
                 candidate="${rel_file}"
