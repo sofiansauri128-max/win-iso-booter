@@ -5,6 +5,9 @@
     <string name="no_iso_selected">Belum ada file ISO dipilih</string>
     <string name="ram_hint">RAM (MB), misal 2048</string>
     <string name="cpu_hint">CPU Cores, misal 2</string>
+    <string name="disk_hint">Ukuran Disk (GB), misal 20</string>
+    <string name="create_disk">Siapkan / Cek Virtual Disk</string>
     <string name="prepare_boot">Siapkan Perintah Boot</string>
+    <string name="stop_boot">Hentikan Proses</string>
     <string name="log_title">Log &amp; Argumen VM</string>
 </resources>
