@@ -276,6 +276,24 @@ jobs:
           tar -xf qemu.tar.xz
           cd "qemu-${QEMU_VER}"
 
+          # Fix konflik makro Bionic sys/stat.h (st_atime_nsec, st_mtime_nsec, st_ctime_nsec) pada struct di fsdev/9p-marshal.h
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("fsdev/9p-marshal.h")
+          content = path.read_text(encoding="utf-8")
+          target = "    uint64_t st_atime_nsec;"
+          undef_block = (
+              "#undef st_atime_nsec\n"
+              "#undef st_mtime_nsec\n"
+              "#undef st_ctime_nsec\n"
+          )
+          assert target in content, "Target line not found in fsdev/9p-marshal.h"
+          if undef_block not in content:
+              content = content.replace(target, undef_block + target, 1)
+              path.write_text(content, encoding="utf-8")
+          PY
+
           ./configure \
             --cross-prefix="${TARGET_TRIPLE}-" \
             --target-list=aarch64-softmmu \
