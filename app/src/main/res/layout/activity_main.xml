@@ -47,13 +47,37 @@
             android:hint="@string/cpu_hint"
             android:inputType="number"
             android:text="2"
+            android:layout_marginBottom="8dp" />
+
+        <EditText
+            android:id="@+id/etDiskGb"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/disk_hint"
+            android:inputType="number"
+            android:text="20"
             android:layout_marginBottom="12dp" />
+
+        <Button
+            android:id="@+id/btnCreateDisk"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/create_disk"
+            android:layout_marginBottom="8dp" />
 
         <Button
             android:id="@+id/btnPrepareBoot"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="@string/prepare_boot"
+            android:layout_marginBottom="8dp" />
+
+        <Button
+            android:id="@+id/btnStopBoot"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/stop_boot"
+            android:enabled="false"
             android:layout_marginBottom="16dp" />
 
         <TextView
