@@ -67,11 +67,23 @@ jobs:
           CC="${TOOLCHAIN_BIN}/${TARGET_TRIPLE}${API_LEVEL}-clang"
           CXX="${TOOLCHAIN_BIN}/${TARGET_TRIPLE}${API_LEVEL}-clang++"
           AR="${TOOLCHAIN_BIN}/llvm-ar"
+          NM="${TOOLCHAIN_BIN}/llvm-nm"
           RANLIB="${TOOLCHAIN_BIN}/llvm-ranlib"
           STRIP="${TOOLCHAIN_BIN}/llvm-strip"
           ANDROID_PKGCONFIG_LIBDIR="${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/lib/aarch64-linux-android/pkgconfig"
 
           mkdir -p "${TOOLCHAIN_BIN}" "${PREFIX_DIR}/bin"
+
+          # Symlink binary LLVM agar kompatibel jika script/tool mencari prefix target + API level
+          ln -sf "${TOOLCHAIN_BIN}/llvm-nm" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}${API_LEVEL}-nm"
+          ln -sf "${TOOLCHAIN_BIN}/llvm-nm" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}-nm"
+          ln -sf "${TOOLCHAIN_BIN}/llvm-ar" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}${API_LEVEL}-ar"
+          ln -sf "${TOOLCHAIN_BIN}/llvm-ar" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}-ar"
+          ln -sf "${TOOLCHAIN_BIN}/llvm-ranlib" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}${API_LEVEL}-ranlib"
+          ln -sf "${TOOLCHAIN_BIN}/llvm-ranlib" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}-ranlib"
+          ln -sf "${TOOLCHAIN_BIN}/llvm-strip" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}${API_LEVEL}-strip"
+          ln -sf "${TOOLCHAIN_BIN}/llvm-strip" "${PREFIX_DIR}/bin/${TARGET_TRIPLE}-strip"
+
           PKGCFG_WRAPPER="${TOOLCHAIN_BIN}/${TARGET_TRIPLE}${API_LEVEL}-pkg-config"
           cat > "${PKGCFG_WRAPPER}" <<EOF
           #!/usr/bin/env bash
@@ -81,7 +93,7 @@ jobs:
           EOF
           chmod +x "${PKGCFG_WRAPPER}"
 
-          export PATH="${TOOLCHAIN_BIN}:${PREFIX_DIR}/bin:${PATH}"
+          export PATH="${PREFIX_DIR}/bin:${TOOLCHAIN_BIN}:${PATH}"
 
           echo "NDK_ROOT=${NDK_ROOT}" >> "$GITHUB_ENV"
           echo "TOOLCHAIN_BIN=${TOOLCHAIN_BIN}" >> "$GITHUB_ENV"
@@ -89,13 +101,16 @@ jobs:
           echo "CC=${CC}" >> "$GITHUB_ENV"
           echo "CXX=${CXX}" >> "$GITHUB_ENV"
           echo "AR=${AR}" >> "$GITHUB_ENV"
+          echo "NM=${NM}" >> "$GITHUB_ENV"
           echo "RANLIB=${RANLIB}" >> "$GITHUB_ENV"
           echo "STRIP=${STRIP}" >> "$GITHUB_ENV"
+          echo "PKGCFG_WRAPPER=${PKGCFG_WRAPPER}" >> "$GITHUB_ENV"
           echo "PATH=${PATH}" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_LIBDIR=${ANDROID_PKGCONFIG_LIBDIR}" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=${ANDROID_PKGCONFIG_LIBDIR}" >> "$GITHUB_ENV"
 
           "$CC" --version
+          "$NM" --version
           "${PKGCFG_WRAPPER}" --version
 
       - name: Build zlib for Android arm64
@@ -143,8 +158,9 @@ jobs:
           c = '${CC}'
           cpp = '${CXX}'
           ar = '${AR}'
+          nm = '${NM}'
           strip = '${STRIP}'
-          pkg-config = 'pkg-config'
+          pkg-config = '${PKGCFG_WRAPPER}'
 
           [host_machine]
           system = 'android'
@@ -224,8 +240,9 @@ jobs:
           c = '${CC}'
           cpp = '${CXX}'
           ar = '${AR}'
+          nm = '${NM}'
           strip = '${STRIP}'
-          pkg-config = 'pkg-config'
+          pkg-config = '${PKGCFG_WRAPPER}'
 
           [host_machine]
           system = 'android'
@@ -258,7 +275,7 @@ jobs:
           cd "qemu-${QEMU_VER}"
 
           ./configure \
-            --cross-prefix="${TARGET_TRIPLE}${API_LEVEL}-" \
+            --cross-prefix="${TARGET_TRIPLE}-" \
             --target-list=aarch64-softmmu \
             --extra-cflags="-I${PREFIX_DIR}/include" \
             --extra-ldflags="-L${PREFIX_DIR}/lib -L${PREFIX_DIR}/lib/aarch64-linux-android" \
@@ -295,4 +312,3 @@ jobs:
           name: qemu-system-aarch64-android-arm64
           path: out-jniLibs/arm64-v8a/*
           if-no-files-found: error
-
