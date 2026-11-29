@@ -20,10 +20,17 @@ jobs:
       NDK_VERSION: "27.1.12297006"
       API_LEVEL: "26"
       TARGET_TRIPLE: "aarch64-linux-android"
-      PREFIX_DIR: "${{ runner.temp }}/android-arm64-deps"
-      SRC_DIR: "${{ runner.temp }}/qemu-src"
 
     steps:
+      - name: Initialize workspace directories
+        run: |
+          BASE_TEMP="${RUNNER_TEMP:-/tmp}"
+          PREFIX_DIR="${BASE_TEMP}/android-arm64-deps"
+          SRC_DIR="${BASE_TEMP}/qemu-src"
+          mkdir -p "${PREFIX_DIR}" "${SRC_DIR}"
+          echo "PREFIX_DIR=${PREFIX_DIR}" >> "$GITHUB_ENV"
+          echo "SRC_DIR=${SRC_DIR}" >> "$GITHUB_ENV"
+
       - name: Install host build tools & dependencies
         run: |
           sudo apt-get update -y
@@ -71,7 +78,6 @@ jobs:
           echo "PKG_CONFIG_PATH=${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/lib/aarch64-linux-android/pkgconfig" >> "$GITHUB_ENV"
 
           "$CC" --version
-          mkdir -p "${PREFIX_DIR}" "${SRC_DIR}"
 
       - name: Build zlib for Android arm64
         run: |
@@ -195,7 +201,6 @@ jobs:
              out-jniLibs/arm64-v8a/libqemu_system_aarch64.so
           "${STRIP}" --strip-unneeded out-jniLibs/arm64-v8a/libqemu_system_aarch64.so || true
 
-          # Sertakan .so dinamis dari prefix jika ada
           find "${PREFIX_DIR}/lib" -name "lib*.so*" -exec cp -P {} out-jniLibs/arm64-v8a/ \; 2>/dev/null || true
           ls -lh out-jniLibs/arm64-v8a/
 
