@@ -34,11 +34,22 @@ jobs:
           ls -la "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/ndk" || true
           ls -la "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/cmake" || true
 
+      - name: Prepare UEFI Firmware & jniLibs slot for QEMU ARM64
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y qemu-efi-aarch64
+          mkdir -p app/src/main/assets/firmware app/src/main/jniLibs/arm64-v8a
+          if [ -f /usr/share/qemu-efi-aarch64/QEMU_EFI.fd ]; then
+            cp /usr/share/qemu-efi-aarch64/QEMU_EFI.fd app/src/main/assets/firmware/QEMU_EFI.fd
+          fi
+
       - name: Verify important assets before build
         run: |
           echo "=== Memeriksa aset penting proyek ==="
           find app/src/main/assets -maxdepth 4 -type f 2>/dev/null | sort || true
+          ls -lh app/src/main/jniLibs/arm64-v8a 2>/dev/null || true
           for asset in \
+            "app/src/main/assets/firmware/QEMU_EFI.fd" \
             "app/src/main/assets/ps5_intro_chime.wav" \
             "app/src/main/assets/drivers/turnip/libvulkan_freedreno.so"
           do
