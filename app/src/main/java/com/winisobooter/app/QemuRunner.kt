@@ -24,6 +24,9 @@ class QemuRunner(private val context: Context) {
     val diskFile: File
         get() = File(workDir, "win11_arm64.img")
 
+    val serialLogFile: File
+        get() = File(workDir, "serial.log")
+
     private val firmwareFile: File
         get() = File(workDir, "QEMU_EFI.fd")
 
@@ -84,6 +87,7 @@ class QemuRunner(private val context: Context) {
         firmwarePath: String?,
         diskPath: String,
         isoFdPath: String?,
+        serialLogPath: String,
         config: BootConfig
     ): List<String> {
         val cmd = mutableListOf(
@@ -99,7 +103,8 @@ class QemuRunner(private val context: Context) {
             "-drive", "file=$diskPath,if=virtio,format=raw",
             "-netdev", "user,id=net0",
             "-device", "virtio-net-pci,netdev=net0",
-            "-nographic"
+            "-nographic",
+            "-serial", "file:$serialLogPath"
         )
 
         if (firmwarePath != null) {
@@ -126,6 +131,12 @@ class QemuRunner(private val context: Context) {
         val qemuBin = resolveQemuBinary(onLog)
         val fw = ensureFirmwareCopied(onLog)
         val disk = createRawDiskIfMissing(config.diskSizeGb, onLog)
+
+        val serialFile = serialLogFile
+        if (serialFile.exists()) {
+            serialFile.delete()
+        }
+        onLog("Log serial akan ditulis ke: ${serialFile.absolutePath}")
 
         var pfd: ParcelFileDescriptor? = null
         val isoFdPath: String? = if (config.isoUri != null) {
@@ -158,6 +169,7 @@ class QemuRunner(private val context: Context) {
             firmwarePath = fw?.absolutePath,
             diskPath = disk.absolutePath,
             isoFdPath = isoFdPath,
+            serialLogPath = serialFile.absolutePath,
             config = config
         )
 
@@ -197,6 +209,13 @@ class QemuRunner(private val context: Context) {
                         }
                     }
                     val exitCode = process.waitFor()
+                    if (serialFile.exists() && serialFile.length() > 0L) {
+                        onLog("\n--- Cuplikan serial.log (${serialFile.length()} bytes) ---")
+                        val tailLines = serialFile.readLines().takeLast(30)
+                        tailLines.forEach { onLog(it) }
+                    } else {
+                        onLog("\nserial.log kosong atau belum terisi.")
+                    }
                     onFinished(exitCode)
                 } catch (e: Exception) {
                     onLog("Stream proses terhenti: ${e.message}")
