@@ -138,10 +138,14 @@ class QemuRunner(private val context: Context) {
                     path
                 } else {
                     onLog("Gagal membuka file descriptor ISO.")
+                    pfd?.close()
+                    pfd = null
                     null
                 }
             } catch (e: Exception) {
                 onLog("Error membuka ISO URI: ${e.message}")
+                pfd?.close()
+                pfd = null
                 null
             }
         } else {
@@ -160,16 +164,29 @@ class QemuRunner(private val context: Context) {
         onLog("Perintah:\n${command.joinToString(" ")}\n")
 
         if (qemuBin == null) {
-            pfd?.close()
+            try {
+                pfd?.close()
+            } catch (_: Exception) {
+            }
             onLog("Simulasi mode kering selesai: lengkapi binary libqemu_system_aarch64.so agar proses benar-benar dieksekusi.")
             onFinished(-1)
             return null
         }
 
         return try {
-            val process = ProcessBuilder(command)
+            val nativeLibPath = context.applicationInfo.nativeLibraryDir
+            val builder = ProcessBuilder(command)
+                .directory(workDir)
                 .redirectErrorStream(true)
-                .start()
+
+            val currentLdPath = builder.environment()["LD_LIBRARY_PATH"]
+            builder.environment()["LD_LIBRARY_PATH"] = if (currentLdPath.isNullOrBlank()) {
+                nativeLibPath
+            } else {
+                "$nativeLibPath:$currentLdPath"
+            }
+
+            val process = builder.start()
 
             Thread {
                 try {
